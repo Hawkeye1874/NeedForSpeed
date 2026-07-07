@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "racing",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "3456", "-d", "C:\\Users\\Joseph\\AppData\\Local\\Temp\\claude\\C--Joseph\\3179d04b-f095-440a-b0ec-405fa9cd4cba\\scratchpad"],
+      "port": 3456
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Skill(artifact-design)",
+      "Skill(artifact-design:*)",
+      "Bash(where npx *)",
+      "Bash(where python *)",
+      "Bash(where python3 *)",
+      "Bash(where node *)",
+      "PowerShell(Get-Command node, npm, npx, python3, py, php -ErrorAction SilentlyContinue)",
+      "WebFetch(domain:claude.ai)"
+    ]
+  }
+}
