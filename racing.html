@@ -1,0 +1,675 @@
+<title>Split Shift Racing</title>
+<style>
+  :root {
+    --bg: #0b0c10;
+    --panel: #1a1c23;
+    --text: #e8e6e1;
+    --dim: #6b6e76;
+    --p1: #e63946;
+    --p2: #3a86ff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  canvas { display: block; }
+</style>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const GW = 1200, GH = 800;
+canvas.width = GW; canvas.height = GH;
+
+function resize() {
+  const r = GW / GH;
+  let w = window.innerWidth, h = window.innerHeight;
+  if (w / h > r) w = h * r; else h = w / r;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+}
+resize();
+window.addEventListener('resize', resize);
+
+const LAPS = 3;
+const BOOST_MAX = 5000;
+const BOOST_REGEN = 2000;
+const P1_COLOR = '#e63946';
+const P2_COLOR = '#3a86ff';
+const P1_DARK = '#a12830';
+const P2_DARK = '#2560b3';
+
+const keys = {};
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
+       'ShiftLeft','ShiftRight','ControlLeft','ControlRight',
+       'KeyW','KeyA','KeyS','KeyD','Space'].includes(e.code)) e.preventDefault();
+  if (e.ctrlKey && ['KeyW','KeyA','KeyS','KeyD','KeyR','KeyN'].includes(e.code)) e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// =================== TRACKS ===================
+const tracks = [
+  {
+    name: 'THUNDER OVAL',
+    desc: 'Wide lanes, gentle curves',
+    grassColor: '#1a5c30', grassColor2: '#16502a',
+    trackWidth: 110,
+    center: { x: 600, y: 420 },
+    drawPath(c) {
+      c.beginPath();
+      c.ellipse(600, 420, 380, 220, 0, 0, Math.PI * 2);
+    },
+    starts: [{ x: 570, y: 195, angle: 0 }, { x: 570, y: 215, angle: 0 }],
+    finishLine: { x: 590, y: 145, w: 8, h: 110, vertical: true }
+  },
+  {
+    name: 'SERPENT CIRCUIT',
+    desc: 'Tight corners, elevation changes',
+    grassColor: '#7a6842', grassColor2: '#6e5e3a',
+    trackWidth: 90,
+    center: { x: 580, y: 415 },
+    drawPath(c) {
+      c.beginPath();
+      c.moveTo(250, 220); c.lineTo(520, 155); c.lineTo(830, 185);
+      c.lineTo(1020, 320); c.lineTo(1010, 530); c.lineTo(820, 630);
+      c.lineTo(530, 545); c.lineTo(360, 650);
+      c.lineTo(175, 530); c.lineTo(175, 340);
+      c.closePath();
+    },
+    starts: [{ x: 310, y: 195, angle: -0.19 }, { x: 310, y: 220, angle: -0.19 }],
+    finishLine: { x: 280, y: 168, w: 8, h: 95, vertical: true }
+  },
+  {
+    name: 'FROZEN LAKE',
+    desc: 'Sweeping curves, icy surface',
+    grassColor: '#8db5c9', grassColor2: '#7da8be',
+    trackWidth: 105,
+    center: { x: 580, y: 410 },
+    drawPath(c) {
+      c.beginPath();
+      c.moveTo(250, 200); c.lineTo(650, 140); c.lineTo(1000, 250);
+      c.lineTo(1050, 480); c.lineTo(850, 650);
+      c.lineTo(500, 600); c.lineTo(300, 680);
+      c.lineTo(140, 520); c.lineTo(160, 330);
+      c.closePath();
+    },
+    starts: [{ x: 350, y: 180, angle: -0.12 }, { x: 350, y: 205, angle: -0.12 }],
+    finishLine: { x: 330, y: 145, w: 8, h: 100, vertical: true }
+  },
+  {
+    name: 'DOWNTOWN',
+    desc: 'Sharp turns, narrow streets',
+    grassColor: '#3a3a3a', grassColor2: '#333333',
+    trackWidth: 80,
+    center: { x: 590, y: 400 },
+    drawPath(c) {
+      c.beginPath();
+      c.moveTo(200, 200); c.lineTo(550, 160); c.lineTo(900, 200);
+      c.lineTo(1050, 300); c.lineTo(1000, 480);
+      c.lineTo(800, 520); c.lineTo(850, 670);
+      c.lineTo(550, 680); c.lineTo(350, 580);
+      c.lineTo(450, 430); c.lineTo(200, 380);
+      c.closePath();
+    },
+    starts: [{ x: 300, y: 185, angle: -0.08 }, { x: 300, y: 210, angle: -0.08 }],
+    finishLine: { x: 280, y: 150, w: 8, h: 95, vertical: true }
+  }
+];
+
+// =================== COLLISION ===================
+let collisionData = null;
+const collCanvas = document.createElement('canvas');
+collCanvas.width = GW; collCanvas.height = GH;
+const collCtx = collCanvas.getContext('2d');
+
+function buildCollision(ti) {
+  collCtx.fillStyle = '#000';
+  collCtx.fillRect(0, 0, GW, GH);
+  collCtx.strokeStyle = '#fff';
+  collCtx.lineWidth = tracks[ti].trackWidth;
+  collCtx.lineCap = 'round';
+  collCtx.lineJoin = 'round';
+  tracks[ti].drawPath(collCtx);
+  collCtx.stroke();
+  collisionData = collCtx.getImageData(0, 0, GW, GH).data;
+}
+
+function isOnTrack(x, y) {
+  const ix = Math.round(x), iy = Math.round(y);
+  if (ix < 0 || ix >= GW || iy < 0 || iy >= GH) return false;
+  return collisionData[(iy * GW + ix) * 4] > 128;
+}
+
+// =================== CAR ===================
+function makeCar(x, y, angle, color, darkColor) {
+  return {
+    x, y, angle, color, darkColor,
+    moveAngle: angle,
+    speed: 0, prevX: x, prevY: y,
+    laps: 0, nextSector: 0,
+    boostFuel: BOOST_MAX, boostCooldown: 0,
+    boosting: false, drifting: false,
+    finished: false, finishTime: 0
+  };
+}
+
+// =================== PARTICLES ===================
+let particles = [];
+let skidMarks = [];
+
+function spawnBoostParticle(car) {
+  const bx = car.x - Math.cos(car.angle) * 18;
+  const by = car.y - Math.sin(car.angle) * 18;
+  particles.push({
+    x: bx + (Math.random() - 0.5) * 10,
+    y: by + (Math.random() - 0.5) * 10,
+    vx: -Math.cos(car.angle) * (1.5 + Math.random()),
+    vy: -Math.sin(car.angle) * (1.5 + Math.random()),
+    life: 18 + Math.random() * 12, maxLife: 30,
+    size: 3 + Math.random() * 4, color: car.color
+  });
+}
+
+function spawnSkidMark(car) {
+  const rearX = car.x - Math.cos(car.angle) * 12;
+  const rearY = car.y - Math.sin(car.angle) * 12;
+  const px = Math.sin(car.angle) * 6;
+  const py = -Math.cos(car.angle) * 6;
+  for (let s = -1; s <= 1; s += 2) {
+    skidMarks.push({
+      x: rearX + px * s, y: rearY + py * s,
+      life: 60, maxLife: 60, size: 2.5
+    });
+  }
+  if (skidMarks.length > 400) skidMarks.splice(0, 20);
+}
+
+// =================== SECTOR LAP ===================
+function getSector(car, center) {
+  const dx = car.x - center.x, dy = car.y - center.y;
+  if (dx >= 0 && dy < 0) return 0;
+  if (dx >= 0 && dy >= 0) return 1;
+  if (dx < 0 && dy >= 0) return 2;
+  return 3;
+}
+
+// =================== GAME STATE ===================
+let state = 'menu';
+let selectedTrack = -1;
+let car1, car2;
+let countdownTimer = 0, raceTime = 0;
+let winner = '';
+let menuHover = -1;
+
+function startRace(ti) {
+  selectedTrack = ti;
+  buildCollision(ti);
+  const t = tracks[ti];
+  car1 = makeCar(t.starts[0].x, t.starts[0].y, t.starts[0].angle, P1_COLOR, P1_DARK);
+  car2 = makeCar(t.starts[1].x, t.starts[1].y, t.starts[1].angle, P2_COLOR, P2_DARK);
+  particles = [];
+  skidMarks = [];
+  raceTime = 0;
+  winner = '';
+  countdownTimer = 3500;
+  state = 'countdown';
+}
+
+// =================== UPDATE ===================
+function updateCar(car, up, down, left, right, boost, handbrake, center) {
+  const onTrack = isOnTrack(car.x, car.y);
+
+  // Steering — handbrake doubles turn rate for drifting
+  const baseTurn = 0.045 * Math.min(Math.abs(car.speed) / 2, 1);
+  const turnRate = handbrake ? baseTurn * 2.2 : baseTurn;
+  if (left) car.angle -= turnRate;
+  if (right) car.angle += turnRate;
+
+  // Speed
+  const maxSpd = onTrack ? (car.boosting ? 7 : 3.2) : 1.5;
+  const accel = onTrack ? (car.boosting ? 0.18 : 0.09) : 0.04;
+  let friction = onTrack ? 0.975 : 0.94;
+
+  // Handbrake: heavier friction = slows car, plus drift
+  if (handbrake) friction = onTrack ? 0.955 : 0.90;
+
+  if (up) car.speed += accel;
+  if (down) car.speed -= accel * 0.7;
+
+  // Handbrake alone also brakes lightly
+  if (handbrake && !up) car.speed *= 0.98;
+
+  car.speed *= friction;
+  car.speed = Math.max(-2, Math.min(maxSpd, car.speed));
+
+  // Drift: moveAngle converges toward facing angle
+  // Handbrake = slow convergence = sliding; normal = fast convergence = grip
+  const grip = handbrake ? 0.04 : 0.15;
+  let angleDiff = car.angle - car.moveAngle;
+  while (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+  while (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+  car.moveAngle += angleDiff * grip;
+
+  car.drifting = Math.abs(angleDiff) > 0.15 && Math.abs(car.speed) > 1;
+
+  // Boost
+  if (boost && car.boostFuel > 0 && car.boostCooldown <= 0) {
+    car.boosting = true;
+    car.boostFuel -= 16.67;
+    if (car.boostFuel <= 0) {
+      car.boostFuel = 0;
+      car.boostCooldown = BOOST_REGEN;
+      car.boosting = false;
+    }
+  } else {
+    car.boosting = false;
+    if (car.boostCooldown > 0) {
+      car.boostCooldown -= 16.67;
+      if (car.boostCooldown <= 0) {
+        car.boostFuel = BOOST_MAX;
+        car.boostCooldown = 0;
+      }
+    }
+  }
+
+  // Movement uses moveAngle (drift direction), not facing angle
+  car.prevX = car.x; car.prevY = car.y;
+  car.x += Math.cos(car.moveAngle) * car.speed;
+  car.y += Math.sin(car.moveAngle) * car.speed;
+  car.x = Math.max(15, Math.min(GW - 15, car.x));
+  car.y = Math.max(15, Math.min(GH - 15, car.y));
+
+  // Particles
+  if (car.boosting && Math.random() < 0.6) spawnBoostParticle(car);
+  if (car.drifting && Math.random() < 0.7) spawnSkidMark(car);
+
+  // Lap detection
+  if (!car.finished) {
+    const sector = getSector(car, center);
+    if (sector === car.nextSector) {
+      car.nextSector = (car.nextSector + 1) % 4;
+      if (car.nextSector === 0) {
+        car.laps++;
+        if (car.laps >= LAPS) {
+          car.finished = true;
+          car.finishTime = raceTime;
+        }
+      }
+    }
+  }
+}
+
+function update() {
+  if (state === 'countdown') {
+    countdownTimer -= 16.67;
+    if (countdownTimer <= 0) state = 'racing';
+    return;
+  }
+  if (state !== 'racing') return;
+
+  raceTime += 16.67;
+  const center = tracks[selectedTrack].center;
+
+  updateCar(car1,
+    keys['ArrowUp'], keys['ArrowDown'], keys['ArrowLeft'], keys['ArrowRight'],
+    keys['ShiftLeft'] || keys['ShiftRight'], keys['ControlLeft'] || keys['ControlRight'], center);
+  updateCar(car2,
+    keys['KeyW'], keys['KeyS'], keys['KeyA'], keys['KeyD'],
+    keys['ShiftLeft'] || keys['ShiftRight'], keys['ControlLeft'] || keys['ControlRight'], center);
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = skidMarks.length - 1; i >= 0; i--) {
+    skidMarks[i].life--;
+    if (skidMarks[i].life <= 0) skidMarks.splice(i, 1);
+  }
+
+  if (car1.finished && !winner) { winner = 'P1'; state = 'finished'; }
+  if (car2.finished && !winner) { winner = 'P2'; state = 'finished'; }
+}
+
+// =================== RENDER ===================
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y); c.lineTo(x + w - r, y);
+  c.quadraticCurveTo(x + w, y, x + w, y + r);
+  c.lineTo(x + w, y + h - r);
+  c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  c.lineTo(x + r, y + h);
+  c.quadraticCurveTo(x, y + h, x, y + h - r);
+  c.lineTo(x, y + r);
+  c.quadraticCurveTo(x, y, x + r, y);
+  c.closePath();
+}
+
+function drawTrack(ti) {
+  const t = tracks[ti];
+  ctx.fillStyle = t.grassColor;
+  ctx.fillRect(0, 0, GW, GH);
+  ctx.fillStyle = t.grassColor2;
+  for (let y = 0; y < GH; y += 20) {
+    if (Math.floor(y / 20) % 2 === 0) ctx.fillRect(0, y, GW, 10);
+  }
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.lineWidth = t.trackWidth + 8;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  t.drawPath(ctx); ctx.stroke();
+  ctx.strokeStyle = '#3a3d44';
+  ctx.lineWidth = t.trackWidth;
+  t.drawPath(ctx); ctx.stroke();
+  ctx.strokeStyle = '#42464e';
+  ctx.lineWidth = t.trackWidth - 30;
+  t.drawPath(ctx); ctx.stroke();
+  ctx.setLineDash([18, 24]);
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 2;
+  t.drawPath(ctx); ctx.stroke();
+  ctx.setLineDash([]);
+
+  const fl = t.finishLine;
+  for (let i = 0; i < (fl.vertical ? fl.h : fl.w); i += 10) {
+    for (let j = 0; j < (fl.vertical ? fl.w : fl.h); j += 10) {
+      ctx.fillStyle = (Math.floor(i/10) + Math.floor(j/10)) % 2 === 0 ? '#fff' : '#222';
+      if (fl.vertical) ctx.fillRect(fl.x + j, fl.y + i, 10, 10);
+      else ctx.fillRect(fl.x + i, fl.y + j, 10, 10);
+    }
+  }
+}
+
+function drawSkidMarks() {
+  skidMarks.forEach(s => {
+    const alpha = (s.life / s.maxLife) * 0.4;
+    ctx.fillStyle = `rgba(30,30,30,${alpha})`;
+    ctx.fillRect(s.x - s.size/2, s.y - s.size/2, s.size, s.size);
+  });
+}
+
+function drawCar(car) {
+  ctx.save();
+  ctx.translate(car.x, car.y);
+  ctx.rotate(car.angle);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(-14, -7, 28, 16);
+  ctx.fillStyle = car.color;
+  ctx.fillRect(-15, -8, 30, 16);
+  ctx.fillStyle = car.darkColor;
+  ctx.fillRect(8, -8, 7, 16);
+  ctx.fillStyle = 'rgba(200,220,240,0.5)';
+  ctx.fillRect(4, -5, 5, 10);
+
+  if (car.boosting) {
+    ctx.fillStyle = 'rgba(244,162,97,0.6)';
+    ctx.beginPath(); ctx.arc(-15, 0, 8, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Drift smoke puffs at rear when drifting
+  if (car.drifting) {
+    ctx.fillStyle = 'rgba(200,200,200,0.3)';
+    ctx.beginPath(); ctx.arc(-14, -7, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-14, 7, 5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawBoostParticles() {
+  particles.forEach(p => {
+    const alpha = p.life / p.maxLife;
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.fillStyle = p.color === P1_COLOR ? '#f4a261' : '#7fb5ff';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawPlayerHUD(car, label, x, y, color, boostLabel) {
+  ctx.fillStyle = color;
+  ctx.font = 'bold 14px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(label, x, y + 13);
+  ctx.fillStyle = '#ccc';
+  ctx.font = '12px monospace';
+  ctx.fillText('LAP ' + Math.min(car.laps + 1, LAPS) + '/' + LAPS, x + 180, y + 13);
+
+  const bx = x, by = y + 22, bw = 260, bh = 13;
+  ctx.fillStyle = '#222';
+  ctx.fillRect(bx, by, bw, bh);
+
+  let fill, barColor, barLabel;
+  if (car.boostCooldown > 0) {
+    fill = 1 - car.boostCooldown / BOOST_REGEN;
+    barColor = '#555'; barLabel = 'RECHARGING';
+  } else {
+    fill = car.boostFuel / BOOST_MAX;
+    barColor = car.boosting ? '#e76f51' : '#f4a261';
+    barLabel = car.boosting ? 'BOOST!' : boostLabel;
+  }
+  ctx.fillStyle = barColor;
+  ctx.fillRect(bx, by, bw * fill, bh);
+  ctx.fillStyle = car.boostCooldown > 0 ? '#aaa' : '#1a1a1a';
+  ctx.font = 'bold 9px monospace';
+  ctx.fillText(barLabel, bx + 5, by + 10);
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bx, by, bw, bh);
+
+  // Drift indicator
+  if (car.drifting) {
+    ctx.fillStyle = '#ff6b6b';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText('DRIFT!', x + 230, y + 13);
+  }
+}
+
+function drawHUD() {
+  ctx.fillStyle = 'rgba(15,16,22,0.85)';
+  ctx.fillRect(0, 0, GW, 52);
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(0, 51, GW, 1);
+
+  drawPlayerHUD(car1, 'P1  ←↑→↓', GW - 310, 6, P1_COLOR, 'RShift');
+  drawPlayerHUD(car2, 'P2  WASD', 20, 6, P2_COLOR, 'LShift');
+
+  ctx.fillStyle = '#888';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText((raceTime / 1000).toFixed(1) + 's', GW / 2, 20);
+  ctx.fillStyle = '#555';
+  ctx.font = '10px monospace';
+  ctx.fillText(tracks[selectedTrack].name, GW / 2, 38);
+  ctx.textAlign = 'left';
+}
+
+function drawCountdown() {
+  const sec = Math.ceil(countdownTimer / 1000);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, 0, GW, GH);
+  ctx.fillStyle = sec > 0 ? '#ffd166' : '#4ae05e';
+  ctx.font = 'bold 140px Impact, "Arial Black", system-ui';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(sec > 0 ? sec : 'GO!', GW / 2, GH / 2);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+}
+
+function drawMenu() {
+  ctx.fillStyle = '#0b0c10';
+  ctx.fillRect(0, 0, GW, GH);
+
+  ctx.fillStyle = '#e8e6e1';
+  ctx.font = 'bold 48px Impact, "Arial Black", system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText('SPLIT SHIFT RACING', GW / 2, 90);
+  ctx.fillStyle = '#6b6e76';
+  ctx.font = '15px "Segoe UI", system-ui';
+  ctx.fillText('Choose your track', GW / 2, 120);
+
+  // 2x2 grid of track cards
+  const cw = 255, ch = 195, gap = 18;
+  const gridW = cw * 2 + gap, gridH = ch * 2 + gap;
+  const ox = (GW - gridW) / 2, oy = 140;
+
+  for (let i = 0; i < 4; i++) {
+    const col = i % 2, row = Math.floor(i / 2);
+    const cx = ox + col * (cw + gap);
+    const cy = oy + row * (ch + gap);
+    const hover = menuHover === i;
+
+    ctx.fillStyle = hover ? '#252830' : '#1a1c23';
+    ctx.strokeStyle = hover ? '#f4a261' : '#2a2d35';
+    ctx.lineWidth = hover ? 2 : 1;
+    roundRect(ctx, cx, cy, cw, ch, 6);
+    ctx.fill(); ctx.stroke();
+
+    // Track preview
+    ctx.save();
+    const px = cx + 15, py = cy + 15, pw = cw - 30, ph = 105;
+    ctx.beginPath(); roundRect(ctx, px, py, pw, ph, 3); ctx.clip();
+    ctx.fillStyle = tracks[i].grassColor;
+    ctx.fillRect(px, py, pw, ph);
+    ctx.translate(px, py);
+    ctx.scale(pw / GW, ph / GH);
+    ctx.strokeStyle = '#3a3d44';
+    ctx.lineWidth = tracks[i].trackWidth;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    tracks[i].drawPath(ctx); ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#e8e6e1';
+    ctx.font = 'bold 16px Impact, "Arial Black", system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(tracks[i].name, cx + cw / 2, cy + 140);
+    ctx.fillStyle = '#6b6e76';
+    ctx.font = '11px "Segoe UI", system-ui';
+    ctx.fillText(tracks[i].desc, cx + cw / 2, cy + 158);
+    ctx.fillStyle = hover ? '#f4a261' : '#555';
+    ctx.font = 'bold 11px "Segoe UI", system-ui';
+    ctx.fillText('CLICK TO RACE', cx + cw / 2, cy + 180);
+  }
+
+  // Controls
+  const cy2 = oy + gridH + 20;
+  ctx.textAlign = 'center';
+  ctx.font = '12px "Segoe UI", system-ui';
+  ctx.fillStyle = '#555';
+  ctx.fillText('CONTROLS', GW / 2, cy2);
+
+  ctx.font = '12px monospace';
+  ctx.fillStyle = P1_COLOR;
+  ctx.fillText('P1:  Arrow Keys  |  RShift = boost  |  RCtrl = drift', GW / 2, cy2 + 24);
+  ctx.fillStyle = P2_COLOR;
+  ctx.fillText('P2:  W A S D     |  LShift = boost  |  LCtrl = drift', GW / 2, cy2 + 44);
+
+  ctx.fillStyle = '#444';
+  ctx.font = '11px "Segoe UI", system-ui';
+  ctx.fillText('5s boost / 2s recharge  ·  Handbrake to drift corners  ·  ' + LAPS + ' laps to win', GW / 2, cy2 + 68);
+  ctx.textAlign = 'left';
+}
+
+function drawFinished() {
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(0, 0, GW, GH);
+  ctx.fillStyle = winner === 'P1' ? P1_COLOR : P2_COLOR;
+  ctx.font = 'bold 80px Impact, "Arial Black", system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText(winner + ' WINS!', GW / 2, GH / 2 - 30);
+  const wCar = winner === 'P1' ? car1 : car2;
+  ctx.fillStyle = '#aaa';
+  ctx.font = '20px monospace';
+  ctx.fillText('Time: ' + (wCar.finishTime / 1000).toFixed(2) + 's', GW / 2, GH / 2 + 20);
+
+  const bx = GW / 2 - 100, by = GH / 2 + 50, bw = 200, bh = 48;
+  const hover = menuHover === 99;
+  ctx.fillStyle = hover ? '#333' : '#222';
+  ctx.strokeStyle = hover ? '#f4a261' : '#444';
+  ctx.lineWidth = hover ? 2 : 1;
+  roundRect(ctx, bx, by, bw, bh, 6);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = hover ? '#f4a261' : '#ccc';
+  ctx.font = 'bold 18px "Segoe UI", system-ui';
+  ctx.fillText('PLAY AGAIN', GW / 2, by + 31);
+  ctx.textAlign = 'left';
+}
+
+function render() {
+  if (state === 'menu') { drawMenu(); return; }
+  drawTrack(selectedTrack);
+  drawSkidMarks();
+  drawBoostParticles();
+  drawCar(car1);
+  drawCar(car2);
+  drawHUD();
+  if (state === 'countdown') drawCountdown();
+  if (state === 'finished') drawFinished();
+}
+
+// =================== MOUSE ===================
+function getMousePos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: (e.clientX - rect.left) / rect.width * GW, y: (e.clientY - rect.top) / rect.height * GH };
+}
+
+const cw = 255, ch = 195, gap = 18;
+const gridW = cw * 2 + gap;
+const gridOx = (GW - gridW) / 2, gridOy = 140;
+
+canvas.addEventListener('mousemove', e => {
+  const m = getMousePos(e);
+  menuHover = -1;
+  if (state === 'menu') {
+    for (let i = 0; i < 4; i++) {
+      const col = i % 2, row = Math.floor(i / 2);
+      const cx = gridOx + col * (cw + gap);
+      const cy = gridOy + row * (ch + gap);
+      if (m.x >= cx && m.x <= cx + cw && m.y >= cy && m.y <= cy + ch) menuHover = i;
+    }
+  }
+  if (state === 'finished') {
+    const bx = GW / 2 - 100, by = GH / 2 + 50;
+    if (m.x >= bx && m.x <= bx + 200 && m.y >= by && m.y <= by + 48) menuHover = 99;
+  }
+  canvas.style.cursor = menuHover >= 0 ? 'pointer' : 'default';
+});
+
+canvas.addEventListener('click', e => {
+  const m = getMousePos(e);
+  if (state === 'menu') {
+    for (let i = 0; i < 4; i++) {
+      const col = i % 2, row = Math.floor(i / 2);
+      const cx = gridOx + col * (cw + gap);
+      const cy = gridOy + row * (ch + gap);
+      if (m.x >= cx && m.x <= cx + cw && m.y >= cy && m.y <= cy + ch) startRace(i);
+    }
+  }
+  if (state === 'finished') {
+    const bx = GW / 2 - 100, by = GH / 2 + 50;
+    if (m.x >= bx && m.x <= bx + 200 && m.y >= by && m.y <= by + 48) { state = 'menu'; menuHover = -1; }
+  }
+});
+
+// =================== LOOP ===================
+let lastTime = 0, accumulator = 0;
+const STEP = 1000 / 60;
+
+function loop(ts) {
+  if (!lastTime) lastTime = ts;
+  const dt = Math.min(ts - lastTime, 100);
+  lastTime = ts;
+  accumulator += dt;
+  while (accumulator >= STEP) { update(); accumulator -= STEP; }
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
